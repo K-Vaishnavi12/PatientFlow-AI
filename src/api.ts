@@ -10,6 +10,7 @@ import type {
   PredictResponse,
   PredictionOut,
   RecommendResponse,
+  StatsResponse,
 } from './types';
 
 const API_BASE =
@@ -100,6 +101,9 @@ export const api = {
     const s = qs.toString();
     return request<PredictionOut[]>(`/predictions${s ? `?${s}` : ''}`);
   },
+
+  // stats
+  stats: () => request<StatsResponse>('/stats'),
 };
 
 export { API_BASE };

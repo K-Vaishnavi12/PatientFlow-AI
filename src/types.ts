@@ -89,6 +89,8 @@ export interface PatientOut {
   full_name: string;
   age: number;
   sex: string;
+  email: string | null;
+  phone: string | null;
   has_insurance: boolean;
   prior_visits: number;
   prior_no_shows: number;
@@ -100,6 +102,8 @@ export interface PatientCreate {
   full_name: string;
   age: number;
   sex: string;
+  email?: string | null;
+  phone?: string | null;
   has_insurance: boolean;
   prior_visits: number;
   prior_no_shows: number;
@@ -143,4 +147,37 @@ export interface PredictionOut {
   wait_p90: number;
   interpretation: string;
   created_at: string;
+}
+
+// ---------- stats ----------
+export interface StatusCount {
+  status: string;
+  count: number;
+}
+export interface DoctorLoad {
+  doctor_id: string;
+  specialty: string;
+  total: number;
+  completed: number;
+  cancelled: number;
+  no_show: number;
+}
+export interface RevenueByType {
+  appointment_type_id: string;
+  invoices: number;
+  total_amount: number;
+}
+export interface StatsResponse {
+  totals: {
+    patients: number;
+    appointments: number;
+    doctors: number;
+    invoices: number;
+    revenue_paid: number;
+    revenue_pending: number;
+  };
+  appointments_by_status: StatusCount[];
+  doctor_load: DoctorLoad[];
+  revenue_by_type: RevenueByType[];
+  top_no_show_patients: { patient_id: number; full_name: string; no_shows: number }[];
 }

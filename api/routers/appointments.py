@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import json
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
+from ..audit import audit
 from ..db import get_db
 from ..models import Appointment, AppointmentType, Doctor, Patient
 from ..schemas import AppointmentCreate, AppointmentOut, AppointmentUpdate
@@ -57,6 +59,8 @@ def create_appointment(payload: AppointmentCreate, db: Session = Depends(get_db)
     _validate_fks(db, payload.patient_id, payload.doctor_id, payload.appointment_type_id)
     a = Appointment(**payload.model_dump())
     db.add(a)
+    db.flush()
+    audit(db, "appointment", a.id, "create", diff=json.loads(payload.model_dump_json()))
     db.commit()
     db.refresh(a)
     return a
@@ -85,6 +89,13 @@ def update_appointment(
     )
     for k, v in data.items():
         setattr(a, k, v)
+    audit(
+        db,
+        "appointment",
+        a.id,
+        "update",
+        diff=json.loads(payload.model_dump_json(exclude_unset=True)),
+    )
     db.commit()
     db.refresh(a)
     return a
@@ -95,6 +106,7 @@ def delete_appointment(appt_id: int, db: Session = Depends(get_db)):
     a = db.get(Appointment, appt_id)
     if not a:
         raise HTTPException(404, "Appointment not found")
+    audit(db, "appointment", a.id, "delete")
     db.delete(a)
     db.commit()
     return None

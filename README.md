@@ -1,237 +1,242 @@
 # PatientFlow AI
 
-**Multi-task ML for outpatient clinics: cancellation-risk classification + quantile wait-time forecasting + counterfactual slot recommendation.**
+**A SQL-first outpatient clinic management system, with an ML layer on top for cancellation-risk and wait-time forecasting.**
 
-This is an end-to-end machine-learning project (data generation -> EDA -> feature engineering -> two coupled supervised models -> probability calibration -> quantile evaluation -> SHAP explainability -> FastAPI service -> React frontend) suitable as a portfolio piece for programs like Amazon ML Summer School.
+Around 60% of this project is the SQL / data layer (12 normalized MySQL tables, full CRUD, analytics, audit trail); the remaining 40% is an XGBoost + LightGBM inference pipeline exposed through the same FastAPI service.
+
+---
 
 ## What it does
 
-Given a patient profile and a candidate appointment, the system answers three questions:
+- **Manages clinic operations in SQL**: patients, doctors, clinics, appointments, visit notes, invoices, users - all with proper foreign keys, indexes and referential integrity.
+- **Logs every mutation** to an `audit_log` table (create / update / delete for every entity).
+- **Computes analytics in the database** via `GROUP BY` queries (revenue by type, doctor load, top no-show patients, appointment status distribution) - served through a `/stats` endpoint.
+- **Predicts cancellation risk + wait time quantiles** from calibrated XGBoost + LightGBM models, and **persists every prediction and recommendation** to `predictions`, `recommendation_runs` and `recommended_slots` tables so you can build a longitudinal model-vs-reality dataset.
 
-1. **Will the patient cancel / no-show?** Calibrated probability from an XGBoost classifier with isotonic calibration and threshold tuned on the precision-recall curve.
-2. **How long will they wait if they show up?** P10 / P50 / P90 quantiles from three LightGBM models trained with quantile (pinball) loss.
-3. **What is the best slot to book them into?** A counterfactual scoring layer combines both models to rank `(doctor, time)` candidates by expected wait, weighted by attendance probability and penalized for uncertainty.
+---
 
-## Held-out test results (20% temporal split, 80,000-row synthetic dataset)
+## SQL schema (12 tables)
 
-| Model | Metric | Value |
+```
+                   +----------+          +--------------------+
+                   | clinics  |          | appointment_types  |
+                   +----+-----+          +---------+----------+
+                        |                          |
+                        v                          v
++---------+      +------+------+          +--------+---------+
+|  users  |      |   doctors   |<---+     |                  |
++---------+      +------+------+    |     |                  |
+                        |           |     |                  |
+                        v           |     v                  |
++----------+       +----+-------+   |  +--+-----------+      |
+| patients +------>|            +---+->| appointments +------+
++----+-----+       |            |      +----+---------+      |
+     |             +------------+           |                |
+     |                                      +--> visit_notes |
+     |                                      +--> invoices    |
+     |                                      +--> predictions <---+
+     |                                                            \
+     +---> recommendation_runs ---> recommended_slots               \
+                                                                     \
+                                     audit_log  (every mutation) ----+
+```
+
+| Group | Table | Purpose |
 |---|---|---|
-| LogReg baseline | ROC-AUC | 0.695 |
-| **XGBoost (calibrated)** | **ROC-AUC** | **0.683** |
-| XGBoost (calibrated) | PR-AUC | 0.279 (vs 0.152 base rate -> 1.84x lift) |
-| XGBoost (calibrated) | Brier | 0.123 |
-| XGBoost (calibrated) | F1 (tuned threshold = 0.177) | 0.339 |
-| **Wait regressor (P50)** | **MAE** | **9.11 min** |
-| Wait regressor (P50) | RMSE | 17.67 min |
-| Wait regressor | Pinball P10 | 1.33 |
-| Wait regressor | Pinball P50 | 4.55 |
-| Wait regressor | Pinball P90 | 3.00 |
-| **Wait regressor** | **Empirical [P10, P90] coverage** | **79.8%** (target 80%) |
+| Reference / auth | `clinics` | Clinic locations |
+|  | `users` | Staff accounts (SHA-256 hashed passwords, role: admin/doctor/staff) |
+|  | `doctors` | Clinicians (FK -> `clinics`) |
+|  | `appointment_types` | Service catalog with default prices |
+| Operational | `patients` | Patient records (name, contact, insurance, priors) |
+|  | `appointments` | Scheduled visits (FK -> patient / doctor / type) |
+|  | `visit_notes` | 1:1 with appointment - complaint, diagnosis, prescription |
+|  | `invoices` | 1:1 with appointment - amount, currency, status |
+| ML / audit | `predictions` | Every `/predict` call, full JSON payload + outputs |
+|  | `recommendation_runs` | One row per `/recommend` call |
+|  | `recommended_slots` | Child rows of `recommendation_runs` |
+|  | `audit_log` | Every create/update/delete on every entity |
 
-These are honest, calibrated numbers: deliberately not 0.95-AUC vapor.
+Full DDL is in [`sql/schema.sql`](sql/schema.sql). Useful analytics queries are in [`sql/analytics.sql`](sql/analytics.sql) - runnable directly in MySQL Workbench / DBeaver / the CLI.
 
-## Tech stack
+---
 
-**ML / Data**
-- Python 3.11
-- NumPy 1.26, pandas 2.2, PyArrow 16 (parquet I/O)
-- scikit-learn 1.4 (preprocessing, calibration, metrics, baseline LogReg)
-- XGBoost 2.0 (cancellation classifier)
-- LightGBM 4.3 (quantile regressors P10/P50/P90)
-- SHAP 0.45 (TreeExplainer)
-- matplotlib 3.8 + seaborn 0.13 (plots)
-- joblib 1.4 (model persistence)
-- Jupyter / nbformat / nbconvert (storytelling notebook)
-
-**Backend**
-- FastAPI 0.110
-- Uvicorn 0.29 (ASGI server)
-- Pydantic 2.7 (request/response validation)
-- python-dateutil
-
-**Frontend**
-- React 18.3
-- TypeScript 5.5
-- Vite 5.4 (build / dev server)
-- Tailwind CSS 3.4 (styling)
-- Lucide React (icons)
-- Native `fetch` (no axios; thin typed wrapper in `src/api.ts`)
-
-**Tooling**
-- ESLint 9 + typescript-eslint
-- PostCSS + Autoprefixer
-
-## Project layout
+## API surface
 
 ```
-project/
-  api/main.py                       FastAPI app exposing /predict, /recommend, /metadata
-  ml/
-    src/
-      generate_data.py              Synthetic data generator (causal structure)
-      features.py                   Feature engineering pipeline
-      train.py                      Trains classifier + 3 quantile regressors
-      evaluate.py                   ROC/PR, calibration, SHAP, EDA plots
-      inference.py                  Loads artifacts, exposes recommender
-    scripts/
-      build_notebook.py             Builds + executes the storytelling notebook
-    notebooks/
-      PatientFlow_AI.ipynb          End-to-end narrative with code + plots
-    data/
-      appointments.parquet/csv      Generated dataset (80k rows)
-    models/
-      classifier.joblib             Calibrated XGBoost classifier
-      regressor_p10/50/90.joblib    Three LightGBM quantile regressors
-      regressor_preprocessor.joblib ColumnTransformer used at inference
-      classifier_threshold.json     F1-optimal decision threshold
-      encoder_state.json            Target-encoding stats fit on training fold
-    reports/
-      metrics.json                  All test-set metrics
-      figures/                      9 generated PNGs (ROC, PR, calibration,
-                                    confusion, quantile coverage, residuals,
-                                    EDA, SHAP classifier, SHAP regressor)
-  src/                              React + TS frontend that calls the API
-    components/
-      PatientForm.tsx
-      PredictionCard.tsx            Cancel-prob gauge + quantile band
-      RecommendationList.tsx        Top-K slot recommendations
-      MetricsPanel.tsx              Renders held-out test metrics from API
-    api.ts                          Typed fetch wrappers
-    types.ts
-    App.tsx
-  requirements.txt                  Python deps (numpy, sklearn, xgboost,
-                                    lightgbm, shap, fastapi, uvicorn, ...)
-  package.json                      Frontend deps (React, Vite, Tailwind, Lucide)
+Reference
+  GET    /doctors
+  GET    /appointment-types
+  GET    /clinics
+  POST   /clinics
+  DELETE /clinics/{id}
+
+Users
+  GET    /users
+  POST   /users
+  DELETE /users/{id}
+
+Patients (CRUD)
+  GET    /patients        (?q=... for name search)
+  POST   /patients
+  GET    /patients/{id}
+  PATCH  /patients/{id}
+  DELETE /patients/{id}
+
+Appointments (CRUD)
+  GET    /appointments    (?patient_id / ?doctor_id / ?status_)
+  POST   /appointments
+  GET    /appointments/{id}
+  PATCH  /appointments/{id}
+  DELETE /appointments/{id}
+
+Clinical / billing
+  GET    /visit-notes     (?appointment_id)
+  POST   /visit-notes
+  DELETE /visit-notes/{id}
+  GET    /invoices        (?status_ / ?appointment_id)
+  POST   /invoices
+  PATCH  /invoices/{id}
+
+Analytics (SQL GROUP BY)
+  GET    /stats
+
+ML
+  POST   /predict         (persists to `predictions`)
+  POST   /recommend       (persists to `recommendation_runs` + `recommended_slots`)
+  GET    /predictions
+
+Meta
+  GET    /health          (api + db liveness)
+  GET    /metadata
 ```
 
-## How to run from scratch
+Full interactive Swagger UI at `/docs` once the server is running.
 
-### 1. Python environment
+---
 
-```powershell
-py -3.11 -m venv .venv
-.\.venv\Scripts\python -m pip install --upgrade pip
-.\.venv\Scripts\python -m pip install -r requirements.txt
-```
+## Quick start
 
-### 2. Generate data + train models + build plots + execute notebook
+### 1. MySQL
 
-```powershell
-.\.venv\Scripts\python ml\src\generate_data.py --n 80000
-.\.venv\Scripts\python ml\src\train.py
-.\.venv\Scripts\python ml\src\evaluate.py
-.\.venv\Scripts\python ml\scripts\build_notebook.py
-.\.venv\Scripts\python -m jupyter nbconvert --to notebook --execute `
-    ml\notebooks\PatientFlow_AI.ipynb --output PatientFlow_AI.ipynb `
-    --ExecutePreprocessor.timeout=300
-```
-
-### 3. Configure MySQL
-
-The API is SQL-backed (MySQL / MariaDB via SQLAlchemy + PyMySQL). Install MySQL locally (or use MariaDB / a Docker container), then create an `.env` file at the project root:
-
-```powershell
-Copy-Item .env.example .env
-# then edit .env and set PATIENTFLOW_DB_USER / PATIENTFLOW_DB_PASSWORD
-```
-
-Available variables (see `.env.example`):
+Install MySQL / MariaDB locally (or run it in Docker), then copy `.env.example` -> `.env` and set your credentials:
 
 ```
-PATIENTFLOW_DB_URL=mysql+pymysql://root:password@127.0.0.1:3306/patientflow
-# ...or set the parts individually:
 PATIENTFLOW_DB_HOST=127.0.0.1
 PATIENTFLOW_DB_PORT=3306
 PATIENTFLOW_DB_USER=root
-PATIENTFLOW_DB_PASSWORD=
+PATIENTFLOW_DB_PASSWORD=yourpassword
 PATIENTFLOW_DB_NAME=patientflow
 ```
 
-You do **not** need to create the database or tables manually - on startup the app runs `CREATE DATABASE IF NOT EXISTS patientflow`, creates every table via SQLAlchemy, and seeds `doctors` + `appointment_types` from the ML-side constants. A raw `sql/schema.sql` is also provided if you'd rather provision the schema by hand.
+The API will auto-`CREATE DATABASE IF NOT EXISTS`, create all 12 tables, and seed:
+- 3 clinics, 2 users (`admin/admin`, `reception/reception`)
+- doctors + appointment types from the ML feature contract
+- 8 sample patients + ~50 appointments (mixed past/future + statuses)
+- visit notes + invoices for the completed ones
 
-### 4. Start the ML API
+### 2. Python + backend
 
 ```powershell
+py -3.11 -m venv .venv
+.\.venv\Scripts\python -m pip install -r requirements.txt
 .\.venv\Scripts\python -m uvicorn api.main:app --host 127.0.0.1 --port 8000 --reload
 ```
 
-Then open `http://127.0.0.1:8000/docs` for the auto-generated Swagger UI.
-
-### 5. Start the frontend
+### 3. Frontend
 
 ```powershell
 npm install
 npm run dev
 ```
 
-Frontend opens at `http://localhost:5173` and talks to the API at `http://127.0.0.1:8000`. Nav has three sections: **Patients** (CRUD), **Appointments** (CRUD + one-click prediction that persists to the DB), and **Predict** (the original ad-hoc form).
+Opens at `http://localhost:5173`. Nav has four sections:
+- **Patients** - CRUD table + modal form
+- **Appointments** - CRUD + one-click "run + persist prediction"
+- **Stats** - live SQL-driven analytics dashboard
+- **Predict** - ad-hoc prediction / slot-recommendation playground
 
-## API quick reference
+---
 
-```
-GET    /health                      # api + db liveness
-GET    /metadata                    # doctors, appointment types, model metrics
-GET    /doctors                     # reference table
-GET    /appointment-types           # reference table
-GET    /patients                    # list
-POST   /patients                    # create
-GET    /patients/{id}
-PATCH  /patients/{id}
-DELETE /patients/{id}
-GET    /appointments                # list (filters: patient_id, doctor_id, status_)
-POST   /appointments
-PATCH  /appointments/{id}
-DELETE /appointments/{id}
-POST   /predict                     # persists to `predictions` table by default
-POST   /recommend                   # persists to `recommendation_runs` + `recommended_slots`
-GET    /predictions                 # inspect prediction history
-```
+## ML layer (the other 40%)
 
-## SQL schema
+The ML pipeline lives under `ml/src/`:
 
-Seven tables:
+- `generate_data.py` - synthetic outpatient dataset (~80k rows) with known causal structure
+- `features.py` - feature engineering + `EncoderState` (target encoding fit on train fold only)
+- `train.py` - trains an XGBoost cancellation classifier (isotonic-calibrated, F1-tuned threshold) + three LightGBM quantile regressors (P10/P50/P90) for wait time
+- `evaluate.py` - ROC/PR/calibration metrics, SHAP explainability
+- `inference.py` - `PatientFlowModel` class loaded by the FastAPI service at startup
 
-| Table | Purpose |
-|---|---|
-| `doctors` | Reference (seeded from `ml/src/generate_data.py:DOCTORS`) |
-| `appointment_types` | Reference (seeded from `APPT_TYPES`) |
-| `patients` | Persistent patient records |
-| `appointments` | Scheduled visits (FK -> patient / doctor / type) |
-| `predictions` | Every `/predict` call is logged here (raw payload as JSON + outputs) |
-| `recommendation_runs` | Every `/recommend` call |
-| `recommended_slots` | Child rows of `recommendation_runs` |
+Held-out test metrics (temporally split, 20% test fold) are stored in `ml/reports/metrics.json` and served through `/metadata`:
 
-Example `/predict`:
+| Model | Metric | Value |
+|---|---|---|
+| XGBoost (calibrated) | ROC-AUC | 0.683 |
+| XGBoost (calibrated) | PR-AUC | 0.279 (vs 0.152 base rate) |
+| XGBoost (calibrated) | Brier | 0.123 |
+| Wait regressor (P50) | MAE | 9.11 min |
+| Wait regressor | Empirical [P10, P90] coverage | 79.8% (target 80%) |
 
-```bash
-curl -X POST http://127.0.0.1:8000/predict -H "Content-Type: application/json" -d "{\
-  \"payload\": {\
-    \"doctor_id\": \"D001_GenPrac_Sharma\", \"appointment_type\": \"consultation\", \
-    \"appointment_time\": \"2025-07-14T10:00:00\", \"age\": 41, \"sex\": \"F\", \
-    \"has_insurance\": true, \"lead_time_days\": 3, \"prior_no_shows\": 0, \
-    \"prior_visits\": 4, \"sms_reminder\": true},\
-  \"persist\": true}"
+To retrain from scratch:
+
+```powershell
+.\.venv\Scripts\python ml\src\generate_data.py --n 80000
+.\.venv\Scripts\python ml\src\train.py
+.\.venv\Scripts\python ml\src\evaluate.py
 ```
 
-## ML design choices, justified
+---
 
-- **Synthetic but principled data.** A handcrafted generator encodes known causal structure (doctor-specific service rates, hour/weekday seasonality, no-show priors). Because we know the ground truth, we can verify that SHAP recovers the right features.
-- **Temporal train/test split.** Sorting by `appointment_time` and using the last 20% as test simulates the real deployment scenario and prevents leakage.
-- **Target encoding fit only on training fold.** `EncoderState` is computed inside `fit_encoders(train_df)` and reused for test/inference - no leakage.
-- **Probability calibration.** XGBoost outputs are isotonic-calibrated via `CalibratedClassifierCV(cv=3)` so the predicted probabilities are usable as decision inputs, not just rankings.
-- **Threshold selection on the PR curve.** F1 is maximized along the training PR curve; we deliberately do not use 0.5 on an imbalanced problem.
-- **Quantile regression, not point regression.** Wait time is heavy-tailed and heteroscedastic. Quantile loss is the proper scoring rule, and we report empirical coverage of the [P10, P90] interval as a calibration check.
-- **Counterfactual recommender.** The score `P50 * (1 - p_cancel) + lambda * (P90 - P10)` weights expected wait by attendance probability and penalizes uncertainty - a small but principled optimization layer on top of ML predictions.
+## Project layout
 
-## Limitations (honest)
+```
+api/                         SQL + REST backend
+  main.py                    FastAPI composition
+  db.py                      SQLAlchemy engine + session + .env loader
+  models.py                  12 ORM models
+  schemas.py                 Pydantic request/response schemas
+  seed.py                    DB init + reference + sample seed
+  audit.py                   audit_log helper
+  routers/
+    reference.py             /doctors, /appointment-types, /clinics
+    users.py                 /users
+    patients.py              /patients CRUD
+    appointments.py          /appointments CRUD
+    visit_notes.py           /visit-notes
+    invoices.py              /invoices
+    stats.py                 /stats (SQL analytics)
+    ml.py                    /predict, /recommend, /predictions
 
-- Data is synthetic. Absolute accuracy numbers will differ on real clinic data; the relative comparisons (calibration improvement, quantile coverage close to nominal) are what matter.
-- Quantile models are independent and can occasionally cross; we sort at inference time to enforce P10 <= P50 <= P90.
-- Recommender weights are heuristics, not learned; in production they should be tuned by A/B-testing operational outcomes.
+sql/
+  schema.sql                 Full DDL (fallback / reference)
+  analytics.sql              Example GROUP BY queries
 
-## Natural extensions
+ml/                          ML training + inference
+  src/{generate_data,features,train,evaluate,inference}.py
+  models/                    Trained artifacts (joblib) - regenerated locally
+  reports/metrics.json       Held-out test metrics served via /metadata
 
-- Drop in the public **Brazilian no-show dataset** (~110k real records) for the classifier.
-- Replace independent quantile heads with a **single multi-task neural network** sharing a trunk between cancellation logits and quantile outputs.
-- Add **conformal prediction** (e.g. via MAPIE) for finite-sample coverage guarantees independent of the model class.
-- Replace the rule-based recommender with **constrained ILP** to schedule a *batch* of patients while respecting per-doctor capacity.
+src/                         React + TS frontend
+  App.tsx                    Router + top nav
+  api.ts, types.ts           Typed fetch layer
+  pages/
+    PatientsPage.tsx
+    AppointmentsPage.tsx
+    StatsPage.tsx            SQL analytics dashboard
+    PredictPage.tsx          ad-hoc predict / recommend
+  components/                (form, cards, prediction, recommendation list)
+
+requirements.txt             Python deps
+package.json                 Frontend deps
+.env.example                 DB connection template
+```
+
+---
+
+## Design notes
+
+- **SQL as source of truth.** Doctors and appointment types are seeded from the ML feature constants on first startup, but the DB is authoritative from then on - the API queries `doctors` / `appointment_types` on every `/metadata` call.
+- **Every mutation is auditable.** `audit_log` receives an entry with a JSON diff on every create/update/delete, keyed by `(entity, entity_id)`.
+- **Analytics in-database.** `/stats` is a single request that fans out several `GROUP BY` queries; the frontend renders them as KPI cards + tables. No aggregation happens in application code.
+- **ML predictions are persisted.** Every `/predict` and `/recommend` call writes to SQL by default (`persist=true`), so you can build a real-vs-predicted dataset over time and audit model behavior in production.
+- **Referential integrity.** `ON DELETE CASCADE` on appointments -> patients (deleting a patient removes their appointments, notes, invoices, predictions); `ON DELETE SET NULL` where a soft break is safer (e.g. patient_id on prediction runs).

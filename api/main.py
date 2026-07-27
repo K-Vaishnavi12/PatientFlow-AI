@@ -32,7 +32,16 @@ from sqlalchemy.orm import Session  # noqa: E402
 
 from .db import get_db  # noqa: E402
 from .models import AppointmentType, Doctor  # noqa: E402
-from .routers import appointments, ml, patients, reference  # noqa: E402
+from .routers import (  # noqa: E402
+    appointments,
+    invoices,
+    ml,
+    patients,
+    reference,
+    stats,
+    users,
+    visit_notes,
+)
 from .seed import init_db  # noqa: E402
 
 REPORTS_DIR = ROOT / "ml" / "reports"
@@ -63,8 +72,12 @@ def _startup() -> None:
 
 
 app.include_router(reference.router)
+app.include_router(users.router)
 app.include_router(patients.router)
 app.include_router(appointments.router)
+app.include_router(visit_notes.router)
+app.include_router(invoices.router)
+app.include_router(stats.router)
 app.include_router(ml.router)
 
 

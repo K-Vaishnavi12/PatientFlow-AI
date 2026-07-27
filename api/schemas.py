@@ -14,12 +14,117 @@ class DoctorOut(BaseModel):
     id: str
     specialty: str
     mean_service_min: float
+    clinic_id: Optional[int] = None
 
 
 class AppointmentTypeOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: str
     no_show_base: float
+    default_price: float = 0.0
+
+
+class ClinicOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    name: str
+    city: str
+    phone: Optional[str] = None
+    created_at: datetime
+
+
+class ClinicCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+    city: str = Field(..., min_length=1, max_length=80)
+    phone: Optional[str] = None
+
+
+class UserOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    username: str
+    full_name: str
+    role: str
+    is_active: bool
+    created_at: datetime
+
+
+class UserCreate(BaseModel):
+    username: str = Field(..., min_length=3, max_length=64)
+    full_name: str = Field(..., min_length=1, max_length=120)
+    role: str = Field("staff", pattern="^(admin|doctor|staff)$")
+    password: str = Field(..., min_length=4, max_length=128)
+
+
+# --------------------------- visit notes / invoices ---------------
+class VisitNoteBase(BaseModel):
+    chief_complaint: str = Field(..., min_length=1, max_length=255)
+    diagnosis: Optional[str] = Field(None, max_length=255)
+    prescription: Optional[str] = None
+    follow_up_days: Optional[int] = Field(None, ge=0, le=365)
+
+
+class VisitNoteCreate(VisitNoteBase):
+    appointment_id: int
+
+
+class VisitNoteOut(VisitNoteBase):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    appointment_id: int
+    created_at: datetime
+
+
+class InvoiceBase(BaseModel):
+    amount: float = Field(..., ge=0)
+    currency: str = Field("INR", min_length=3, max_length=3)
+    status: str = Field("pending", pattern="^(pending|paid|refunded|void)$")
+
+
+class InvoiceCreate(InvoiceBase):
+    appointment_id: int
+
+
+class InvoiceUpdate(BaseModel):
+    amount: Optional[float] = Field(None, ge=0)
+    status: Optional[str] = Field(None, pattern="^(pending|paid|refunded|void)$")
+
+
+class InvoiceOut(InvoiceBase):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    appointment_id: int
+    issued_at: datetime
+    paid_at: Optional[datetime] = None
+
+
+# --------------------------- stats -------------------------------
+class StatusCount(BaseModel):
+    status: str
+    count: int
+
+
+class DoctorLoad(BaseModel):
+    doctor_id: str
+    specialty: str
+    total: int
+    completed: int
+    cancelled: int
+    no_show: int
+
+
+class RevenueByType(BaseModel):
+    appointment_type_id: str
+    invoices: int
+    total_amount: float
+
+
+class StatsResponse(BaseModel):
+    totals: dict
+    appointments_by_status: list[StatusCount]
+    doctor_load: list[DoctorLoad]
+    revenue_by_type: list[RevenueByType]
+    top_no_show_patients: list[dict]
 
 
 # --------------------------- patients ----------------------------
@@ -27,6 +132,8 @@ class PatientBase(BaseModel):
     full_name: str = Field(..., min_length=1, max_length=120)
     age: int = Field(..., ge=0, le=120)
     sex: str = Field(..., pattern="^[MFO]$")
+    email: Optional[str] = Field(None, max_length=120)
+    phone: Optional[str] = Field(None, max_length=32)
     has_insurance: bool = True
     prior_visits: int = Field(0, ge=0)
     prior_no_shows: int = Field(0, ge=0)
@@ -41,6 +148,8 @@ class PatientUpdate(BaseModel):
     full_name: Optional[str] = None
     age: Optional[int] = Field(None, ge=0, le=120)
     sex: Optional[str] = Field(None, pattern="^[MFO]$")
+    email: Optional[str] = None
+    phone: Optional[str] = None
     has_insurance: Optional[bool] = None
     prior_visits: Optional[int] = Field(None, ge=0)
     prior_no_shows: Optional[int] = Field(None, ge=0)

@@ -7,6 +7,8 @@ const empty: PatientCreate = {
   full_name: '',
   age: 30,
   sex: 'F',
+  email: '',
+  phone: '',
   has_insurance: true,
   prior_visits: 0,
   prior_no_shows: 0,
@@ -48,6 +50,8 @@ export function PatientsPage() {
       full_name: p.full_name,
       age: p.age,
       sex: p.sex,
+      email: p.email ?? '',
+      phone: p.phone ?? '',
       has_insurance: p.has_insurance,
       prior_visits: p.prior_visits,
       prior_no_shows: p.prior_no_shows,
@@ -233,6 +237,23 @@ export function PatientsPage() {
                   onChange={(e) =>
                     setForm({ ...form, prior_no_shows: parseInt(e.target.value || '0', 10) })
                   }
+                />
+              </label>
+              <label className="text-sm">
+                <span className="block font-medium mb-1">Email</span>
+                <input
+                  className="input"
+                  type="email"
+                  value={form.email ?? ''}
+                  onChange={(e) => setForm({ ...form, email: e.target.value })}
+                />
+              </label>
+              <label className="text-sm">
+                <span className="block font-medium mb-1">Phone</span>
+                <input
+                  className="input"
+                  value={form.phone ?? ''}
+                  onChange={(e) => setForm({ ...form, phone: e.target.value })}
                 />
               </label>
             </div>

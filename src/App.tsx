@@ -1,10 +1,11 @@
-import { Activity, CalendarDays, LineChart, Users, Wifi, WifiOff } from 'lucide-react';
+import { Activity, BarChart3, CalendarDays, LineChart, Users, Wifi, WifiOff } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { NavLink, Navigate, Route, Routes } from 'react-router-dom';
 import { API_BASE, api } from './api';
 import { AppointmentsPage } from './pages/AppointmentsPage';
 import { PatientsPage } from './pages/PatientsPage';
 import { PredictPage } from './pages/PredictPage';
+import { StatsPage } from './pages/StatsPage';
 import type { MetadataResponse } from './types';
 
 function App() {
@@ -69,6 +70,7 @@ function App() {
           <nav className="flex items-center gap-1">
             {navLink('/patients', 'Patients', Users)}
             {navLink('/appointments', 'Appointments', CalendarDays)}
+            {navLink('/stats', 'Stats', BarChart3)}
             {navLink('/predict', 'Predict', LineChart)}
           </nav>
 
@@ -119,6 +121,7 @@ function App() {
             path="/predict"
             element={<PredictPage meta={meta} />}
           />
+          <Route path="/stats" element={<StatsPage />} />
           <Route path="*" element={<Navigate to="/patients" replace />} />
         </Routes>
 
