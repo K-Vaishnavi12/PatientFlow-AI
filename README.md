@@ -56,7 +56,19 @@ Around 60% of this project is the SQL / data layer (12 normalized MySQL tables, 
 |  | `recommended_slots` | Child rows of `recommendation_runs` |
 |  | `audit_log` | Every create/update/delete on every entity |
 
-Full DDL is in [`sql/schema.sql`](sql/schema.sql). Useful analytics queries are in [`sql/analytics.sql`](sql/analytics.sql) - runnable directly in MySQL Workbench / DBeaver / the CLI.
+Full DDL is in [`sql/schema.sql`](sql/schema.sql). The complete SQL toolkit shipped with the project:
+
+| File | Contents |
+|---|---|
+| `sql/schema.sql` | Full DDL for all 12 tables, indexes, foreign keys |
+| `sql/seed.sql` | Idempotent pure-SQL seed (clinics, users, patients, appointments, notes, invoices) |
+| `sql/views.sql` | 9 reusable views: `v_patient_directory`, `v_appointment_full`, `v_doctor_kpi`, `v_revenue_daily`, `v_revenue_by_specialty`, `v_no_show_risk_watch`, `v_prediction_calibration`, `v_audit_recent`, `v_clinic_snapshot` |
+| `sql/procedures.sql` | Stored procedures: `sp_book_appointment`, `sp_cancel_appointment`, `sp_mark_no_show`, `sp_complete_visit`, `sp_refresh_patient_priors`, `sp_refresh_all_priors` |
+| `sql/triggers.sql` | Server-side invariants: auto-derive lead time, keep patient counters in sync, stamp `paid_at`, refuse deletion of patients with prediction history |
+| `sql/reports.sql` | 17 reporting queries covering daily ops, weekly/monthly analytics, model-vs-reality calibration, cohort retention, data-quality checks |
+| `sql/analytics.sql` | 8 example `GROUP BY` queries mirroring the `/stats` endpoint |
+| `sql/migrations.sql` | Idempotent forward migrations with a `migration_log` tracking table |
+| `sql/tuning.sql` | Performance guide: composite indexes, EXPLAIN targets, materialised roll-ups, partition strategy |
 
 ---
 
